@@ -459,7 +459,7 @@ export class GatewayConnection {
       method: 'connect',
       params: {
         minProtocol: 3,
-        maxProtocol: 3,
+        maxProtocol: 4,
         client: {
           id: clientId,
           version: APP_VERSION,
