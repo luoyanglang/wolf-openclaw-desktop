@@ -234,11 +234,9 @@ export default function App() {
       onStatusChange: (status) => {
         setConnectionStatus(status);
         if (status.connected) {
-          // Successfully connected — dismiss pairing screen if showing
-          if (needsPairing) {
-            setNeedsPairing(false);
-            pairingTriggeredRef.current = false;
-          }
+          // Successfully connected - dismiss any pairing overlay.
+          setNeedsPairing(false);
+          pairingTriggeredRef.current = false;
           loadSessions();
           loadTokenUsage();
           loadAvailableModels();
@@ -318,6 +316,7 @@ export default function App() {
     if (window.aegis?.config?.save) {
       await window.aegis.config.save({ gatewayToken: token });
     }
+    useSettingsStore.getState().setGatewayToken(token);
     // Reconnect gateway with new token
     gateway.reconnectWithToken(token);
     setNeedsPairing(false);

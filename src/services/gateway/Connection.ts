@@ -201,15 +201,46 @@ export class GatewayConnection {
   // ══════════════════════════════════════════════════════
 
   connect(url: string, token: string) {
-    this.url = url;
-    this.token = token;
-    this.reconnectAttempt = 0;
+    const nextToken = token || '';
+    const sameTarget = this.url === url && this.token === nextToken;
+    const hasActiveSocket = !!this.ws && (this.connected || this.connecting);
 
-    if (this.ws && (this.connected || this.connecting)) return;
+    if (hasActiveSocket && sameTarget && !this.pairingRequired) return;
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.pairingRetryTimer) {
+      clearTimeout(this.pairingRetryTimer);
+      this.pairingRetryTimer = null;
+    }
+    if (this.connectTimer) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
+
     if (this.ws) {
-      this.ws.close();
+      const oldSocket = this.ws;
+      oldSocket.onopen = null;
+      oldSocket.onmessage = null;
+      oldSocket.onerror = null;
+      oldSocket.onclose = null;
+      try { oldSocket.close(1000, 'reconnect requested'); } catch {}
       this.ws = null;
     }
+
+    for (const [, pending] of this.pendingRequests) {
+      clearTimeout(pending.timer);
+      pending.reject('Reconnecting');
+    }
+    this.pendingRequests.clear();
+
+    this.url = url;
+    this.token = nextToken;
+    this.reconnectAttempt = 0;
+    this.pairingRequired = false;
+    this.connected = false;
 
     this.connecting = true;
     this.contextSent = false; // Reset context injection for new connection
@@ -272,7 +303,11 @@ export class GatewayConnection {
       if (event.code === 1008) {
         if (isTokenMismatch || isTokenMissing) {
           console.warn(`[GW] Token ${isTokenMissing ? 'missing' : 'mismatch'} - trying local token recovery`);
-          void this.tryAutoRecoverToken();
+          void this.tryAutoRecoverToken(
+            isTokenMissing
+              ? 'gateway token missing - manual token required'
+              : 'token mismatch - pairing required',
+          );
           return;
         }
 
@@ -628,7 +663,7 @@ export class GatewayConnection {
     } catch {}
   }
 
-  private async tryAutoRecoverToken() {
+  private async tryAutoRecoverToken(pairingReason = 'token mismatch - pairing required') {
     try {
       const result = await window.aegis?.pairing?.readGatewayToken?.();
       if (result?.token && result.token !== this.token) {
@@ -651,7 +686,7 @@ export class GatewayConnection {
     this.token = '';
     this.clearStoredToken();
     this.pairingRequired = true;
-    this.callbacks?.onScopeError?.('token mismatch - pairing required');
+    this.callbacks?.onScopeError?.(pairingReason);
     this.schedulePairingRetry();
   }
 

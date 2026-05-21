@@ -2,7 +2,7 @@
 // SettingsPage — Full settings with Gateway, Theme, Model
 // ═══════════════════════════════════════════════════════════
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Settings, Bell, BellOff, Globe, Volume2, VolumeX,
@@ -51,6 +51,29 @@ export function SettingsPageFull() {
   const mainSession = sessions.find((s) => (s.key || '') === 'agent:main:main');
   const mainModel = mainSession?.model || '—';
   const contextTokens = mainSession?.contextTokens || 0;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    window.aegis?.config?.get?.().then((config) => {
+      if (cancelled || connectionDirty) return;
+      const configUrl = (config?.gatewayUrl || config?.gatewayWsUrl || '').trim();
+      const configToken = (config?.gatewayToken || '').trim();
+
+      if (!gatewayUrl && configUrl) {
+        setGatewayUrl(configUrl);
+        setEditUrl(configUrl);
+      }
+      if (!gatewayToken && configToken) {
+        setGatewayToken(configToken);
+        setEditToken(configToken);
+      }
+    }).catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [connectionDirty, gatewayToken, gatewayUrl, setGatewayToken, setGatewayUrl]);
 
   const handleLanguageChange = (lang: 'ar' | 'en' | 'zh' | 'es') => {
     setLanguage(lang);
@@ -122,13 +145,16 @@ export function SettingsPageFull() {
     gateway.connect(url, token);
   };
 
-  const handleSaveConnection = () => {
-    setGatewayUrl(editUrl.trim());
-    setGatewayToken(editToken.trim());
+  const handleSaveConnection = async () => {
+    const url = editUrl.trim();
+    const token = editToken.trim();
+    setGatewayUrl(url);
+    setGatewayToken(token);
+    if (window.aegis?.config?.save) {
+      await window.aegis.config.save({ gatewayUrl: url, gatewayToken: token });
+    }
     setConnectionDirty(false);
-    // Reconnect with new settings
-    const url = editUrl.trim() || 'ws://127.0.0.1:18789';
-    gateway.connect(url, editToken.trim());
+    gateway.connect(url || 'ws://127.0.0.1:18789', token);
   };
 
   // Toggle switch — unified design (used everywhere in settings)

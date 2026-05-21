@@ -1,10 +1,8 @@
-﻿// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
-// PairingScreen 鈥?Auto-Pair with OpenClaw Gateway
+// PairingScreen - Auto-pair with OpenClaw Gateway
 //
 // Shows a pairing code and waits for the user to approve
 // the device in OpenClaw Gateway (CLI or web UI).
 // Polls every 3 seconds until approved or cancelled.
-// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ShieldCheck, RefreshCw, X, Loader2, Key, CheckCircle2, AlertTriangle } from 'lucide-react';
@@ -50,6 +48,12 @@ export function PairingScreen({ gatewayHttpUrl, onPaired, onCancel, errorMessage
   useEffect(() => {
     requestPairing();
   }, []);
+
+  useEffect(() => {
+    if (state === 'waiting-cli' && /token/i.test(errorMessage || error)) {
+      setShowManualToken(true);
+    }
+  }, [state, errorMessage, error]);
 
   const requestPairing = useCallback(async () => {
     // Stop any existing polling
@@ -101,7 +105,7 @@ export function PairingScreen({ gatewayHttpUrl, onPaired, onCancel, errorMessage
       if (!mountedRef.current) return;
       console.error('[Pairing] Request failed:', err);
       setError(err.message || 'Failed to request pairing');
-      // /v1/pair not available 鈥?fall back to CLI approval mode
+      // /v1/pair not available - fall back to CLI approval mode.
       // Gateway is retrying WS connection every 5s in the background;
       // when the user approves via CLI, the next retry will succeed
       // and App.tsx onStatusChange will dismiss this screen automatically.
@@ -154,9 +158,9 @@ export function PairingScreen({ gatewayHttpUrl, onPaired, onCancel, errorMessage
           setState('error');
           setError('Pairing was rejected. Please try again.');
         }
-        // 'pending' 鈫?keep polling
+        // 'pending' - keep polling
       } catch (err: any) {
-        // Network errors during poll are non-fatal 鈥?keep trying
+        // Network errors during poll are non-fatal - keep trying
         console.warn('[Pairing] Poll error (will retry):', err.message);
       }
     }, 3000);
@@ -301,7 +305,7 @@ export function PairingScreen({ gatewayHttpUrl, onPaired, onCancel, errorMessage
               {/* Windows command */}
               <div className="mb-3">
                 <p className="text-xs text-aegis-text-dim mb-1.5 font-semibold flex items-center gap-1.5">
-                  <span>馃捇</span> {t('pairing.windowsApprovalHint')}
+                  <ShieldCheck size={13} className="text-aegis-primary shrink-0" /> {t('pairing.windowsApprovalHint')}
                 </p>
                 <div className="py-2.5 px-4 rounded-xl bg-aegis-bg-solid border border-aegis-border font-mono text-sm text-aegis-primary select-all" dir="ltr">
                   openclaw devices approve
@@ -311,7 +315,7 @@ export function PairingScreen({ gatewayHttpUrl, onPaired, onCancel, errorMessage
               {/* Docker command */}
               <div className="mb-3">
                 <p className="text-xs text-aegis-text-dim mb-1.5 font-semibold flex items-center gap-1.5">
-                  <span>馃惓</span> {t('pairing.dockerApprovalHint')}
+                  <ShieldCheck size={13} className="text-aegis-primary shrink-0" /> {t('pairing.dockerApprovalHint')}
                 </p>
                 <div className="py-2.5 px-4 rounded-xl bg-aegis-bg-solid border border-aegis-border font-mono text-xs text-aegis-primary select-all" dir="ltr">
                   docker exec openclaw-gateway openclaw devices approve
@@ -372,7 +376,7 @@ export function PairingScreen({ gatewayHttpUrl, onPaired, onCancel, errorMessage
           </div>
         </div>
 
-        {/* Manual Token Entry 鈥?fallback when auto-pairing fails or CLI approval mode */}
+        {/* Manual token entry - fallback when auto-pairing fails or CLI approval mode */}
         {(state === 'error' || state === 'waiting-cli' || showManualToken) && (
           <div className="px-8 pb-4">
             <div className="border-t border-aegis-border pt-4">
@@ -426,5 +430,3 @@ export function PairingScreen({ gatewayHttpUrl, onPaired, onCancel, errorMessage
     </div>
   );
 }
-
-
