@@ -169,11 +169,19 @@ export class ChatHandler {
   private pendingStreamContent: string = '';
   private pendingStreamMedia: MediaInfo | undefined = undefined;
 
+  // ── Thinking poll fallback ──
+  // Some gateways persist thinking blocks into history without emitting
+  // stream:"thinking" events for direct chat.send responses.
+  private static readonly THINKING_POLL_MS = 1500;
+  private thinkingPollTimer: ReturnType<typeof setInterval> | null = null;
+  private thinkingPollActive = false;
+
   constructor(private conn: GatewayConnection) {}
 
   /** Clean up timers and state — call from Connection.disconnect() */
   destroy() {
     this.forceFlushStream();
+    this.stopThinkingPoll();
     this.currentStreamContent = '';
     this.currentRunId = null;
     this.silentRunPending.clear();
@@ -346,8 +354,55 @@ export class ChatHandler {
 
     if (!text || !runId) return;
 
+    this.stopThinkingPoll();
+
     const store = useChatStore.getState();
     store.setThinkingStream(runId, text);
+  }
+
+  private startThinkingPoll(runId: string, sessionKey: string) {
+    if (this.thinkingPollActive) return;
+    if (useChatStore.getState().thinkingText) return;
+
+    this.thinkingPollActive = true;
+
+    this.thinkingPollTimer = setInterval(async () => {
+      if (useChatStore.getState().thinkingText) {
+        this.stopThinkingPoll();
+        return;
+      }
+
+      try {
+        const result = await this.conn.request('chat.history', {
+          sessionKey: sessionKey || 'agent:main:main',
+          limit: 3,
+        });
+
+        const messages: any[] = result?.messages || result || [];
+        if (!Array.isArray(messages) || messages.length === 0) return;
+
+        const lastAssistant = [...messages].reverse().find(
+          (message: any) => message.role === 'assistant',
+        );
+        if (!lastAssistant) return;
+
+        const thinking = ChatHandler.extractThinkingFromAssistant(lastAssistant);
+        if (!thinking) return;
+
+        useChatStore.getState().setThinkingStream(runId, thinking);
+        this.stopThinkingPoll();
+      } catch {
+        // Non-critical: a later poll or final history fetch may still succeed.
+      }
+    }, ChatHandler.THINKING_POLL_MS);
+  }
+
+  private stopThinkingPoll() {
+    if (this.thinkingPollTimer) {
+      clearInterval(this.thinkingPollTimer);
+      this.thinkingPollTimer = null;
+    }
+    this.thinkingPollActive = false;
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -393,14 +448,44 @@ export class ChatHandler {
     return { thinking, response };
   }
 
+  private static extractThinkingFromAssistant(message: any): string {
+    if (typeof message?.thinkingContent === 'string' && message.thinkingContent.trim()) {
+      return message.thinkingContent.trim();
+    }
+
+    if (Array.isArray(message?.content)) {
+      const thinkingBlocks: string[] = [];
+
+      for (const block of message.content) {
+        if (block?.type !== 'thinking') continue;
+        const text = typeof block.thinking === 'string' ? block.thinking : block.text;
+        if (typeof text === 'string' && text.trim()) {
+          thinkingBlocks.push(text.trim());
+        }
+      }
+
+      if (thinkingBlocks.length > 0) {
+        return thinkingBlocks.join('\n');
+      }
+    }
+
+    const rawText = extractText(message?.content);
+    if (rawText) {
+      const { thinking } = ChatHandler.splitThinkingTags(rawText);
+      if (thinking) return thinking;
+    }
+
+    return '';
+  }
+
   /**
-   * Post-finalization: fetch reasoning from the session transcript.
-   * The Gateway stores reasoning as a separate "Reasoning:" prefixed message
-   * but does NOT emit it via WebSocket. We fetch it and attach to the message.
+   * Post-finalization: fetch reasoning/thinking from the session transcript.
+   * Gateways may store reasoning as structured thinking blocks, a dedicated
+   * thinkingContent field, a "Reasoning:" prefixed message, or <think> tags.
    */
-  private async fetchReasoningFromHistory(messageId: string) {
-    // Delay to let the Gateway commit the transcript (300ms was too short for heavy sessions)
-    await new Promise(r => setTimeout(r, 1000));
+  private async fetchReasoningFromHistory(messageId: string, attempt = 1): Promise<void> {
+    const delay = attempt === 1 ? 1000 : 3000;
+    await new Promise(r => setTimeout(r, delay));
 
     try {
       const result = await this.conn.request('chat.history', {
@@ -409,25 +494,37 @@ export class ChatHandler {
       });
 
       const messages: any[] = result?.messages || result || [];
-      if (!Array.isArray(messages) || messages.length === 0) return;
+      if (!Array.isArray(messages) || messages.length === 0) {
+        if (attempt === 1) return this.fetchReasoningFromHistory(messageId, 2);
+        return;
+      }
 
-      // Look for a "Reasoning:" prefixed assistant message
-      const reasoningPrefix = /^Reasoning:\s*/i;
-      const reasoningMsg = [...messages].reverse().find(
-        (m: any) => m.role === 'assistant' && reasoningPrefix.test(extractText(m.content))
+      const lastAssistant = [...messages].reverse().find(
+        (message: any) => message.role === 'assistant',
       );
+      let thinking = lastAssistant ? ChatHandler.extractThinkingFromAssistant(lastAssistant) : '';
 
-      if (!reasoningMsg) return;
+      if (!thinking) {
+        const reasoningPrefix = /^Reasoning:\s*/i;
+        const reasoningMsg = [...messages].reverse().find(
+          (message: any) => message.role === 'assistant' && reasoningPrefix.test(extractText(message.content)),
+        );
 
-      const rawReasoning = extractText(reasoningMsg.content);
-      const reasoning = rawReasoning.replace(reasoningPrefix, '').trim();
-      if (!reasoning) return;
+        if (reasoningMsg) {
+          thinking = extractText(reasoningMsg.content).replace(reasoningPrefix, '').trim();
+        }
+      }
+
+      if (!thinking) {
+        if (attempt === 1) return this.fetchReasoningFromHistory(messageId, 2);
+        return;
+      }
 
       // Update the message with thinkingContent directly in the store
-      useChatStore.getState().updateMessageThinking(messageId, reasoning);
-      console.log('[GW] 🧠 Reasoning fetched from transcript:', reasoning.length, 'chars');
+      useChatStore.getState().updateMessageThinking(messageId, thinking);
+      console.log('[GW] 🧠 Reasoning fetched from transcript:', thinking.length, 'chars');
     } catch (err) {
-      // Non-critical — just log and continue
+      if (attempt === 1) return this.fetchReasoningFromHistory(messageId, 2);
       console.warn('[GW] Could not fetch reasoning from transcript:', err);
     }
   }
@@ -931,6 +1028,7 @@ export class ChatHandler {
           this.currentStreamContent = messageText; // Keep RAW for final processing
           // Micro-batch: buffer chunk, flush to React at most every 50ms
           this.bufferStreamChunk(mId, cleaned, media);
+          this.startThinkingPoll(mId, sessionKey || 'agent:main:main');
         }
         break;
       }
@@ -938,6 +1036,7 @@ export class ChatHandler {
       case 'final': {
         // Flush any buffered stream content before finalizing
         this.forceFlushStream();
+        this.stopThinkingPoll();
         // Message complete — use the most complete version available.
         // When tools are called mid-response, the final event may only contain
         // post-tool text. In that case, keep the accumulated streaming content
@@ -993,6 +1092,7 @@ export class ChatHandler {
 
       case 'error': {
         this.forceFlushStream();
+        this.stopThinkingPoll();
         const errorText = p.errorMessage || i18n.t('errors.occurred');
         this.currentStreamContent = '';
         this.currentRunId = null;
@@ -1009,6 +1109,7 @@ export class ChatHandler {
 
       case 'aborted': {
         this.forceFlushStream();
+        this.stopThinkingPoll();
         const finalContent = messageText || this.currentStreamContent;
         this.currentStreamContent = '';
         this.currentRunId = null;
