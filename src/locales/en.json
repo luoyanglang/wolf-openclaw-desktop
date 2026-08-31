@@ -1177,6 +1177,17 @@
     "clickToCopy": "Click to copy",
     "copied": "Copied"
   },
+  "tasks": {
+    "activeCount": "{{count}} tasks running",
+    "recentDone": "Recent tasks",
+    "failed": "failed",
+    "queued": "Queued",
+    "running": "Running",
+    "succeeded": "Done",
+    "timedOut": "Timeout",
+    "cancelled": "Cancelled",
+    "lost": "Lost"
+  },
   "execApproval": {
     "title": "⚡ Exec Approval Required",
     "in": "in",

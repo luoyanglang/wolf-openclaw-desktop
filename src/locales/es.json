@@ -1177,6 +1177,17 @@
     "clickToCopy": "Clic para copiar",
     "copied": "Copiado"
   },
+  "tasks": {
+    "activeCount": "{{count}} tareas activas",
+    "recentDone": "Tareas recientes",
+    "failed": "fallidas",
+    "queued": "En cola",
+    "running": "Ejecutando",
+    "succeeded": "Completada",
+    "timedOut": "Tiempo agotado",
+    "cancelled": "Cancelada",
+    "lost": "Perdida"
+  },
   "execApproval": {
     "title": "⚡ Aprobación de Exec Requerida",
     "in": "en",

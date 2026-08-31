@@ -6,6 +6,25 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [6.1.0] - 2026-04-06
+
+### Added
+
+- **Thinking bubble** - AI reasoning/thinking content now appears in chat as an expandable bubble during streaming and a compact summary after completion.
+- **Background tasks panel** - added a collapsible panel for active background tasks with Gateway polling and `task.*` event integration.
+
+### Fixed
+
+- **Exec approvals** - added the missing `operator.approvals` scope and `tool-events` capability, corrected approval resolution RPC naming, and cleaned up expired approvals.
+- **Gateway connection resilience** - classified 1008 close reasons, added token recovery from local Gateway config, stopped retry loops for blocked origins, and added rate-limit backoff.
+- **Thinking fallback extraction** - added stream and transcript fallback paths for `thinkingContent`, thinking blocks, `Reasoning:` messages, and `<think>` tags.
+- **i18n interpolation** - corrected single-brace placeholders across locale files.
+- **Notification filtering** - suppressed minimized-app desktop notifications for heartbeat/no-reply responses.
+
+### Security
+
+- **Upstream security baseline** - synchronized the upstream `v6.1.0` dependency and runtime maintenance line while preserving WolfClaw fork branding, release workflow, packaging guard, and protocol-4 pairing fixes.
+
 ## [6.0.2] - 2026-04-09
 
 ### Fixed

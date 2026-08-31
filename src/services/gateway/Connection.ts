@@ -292,7 +292,7 @@ export class GatewayConnection {
         });
       }
 
-      // Close code 1008 = pairing required (Gateway scope rejection)
+      // ── Classify close reason from Gateway ──
       const reason = (event.reason || '').toLowerCase();
       const isTokenMismatch = reason.includes('token mismatch') || reason.includes('token_mismatch');
       const isTokenMissing = reason.includes('token missing') || reason.includes('token_missing');
@@ -302,7 +302,7 @@ export class GatewayConnection {
 
       if (event.code === 1008) {
         if (isTokenMismatch || isTokenMissing) {
-          console.warn(`[GW] Token ${isTokenMissing ? 'missing' : 'mismatch'} - trying local token recovery`);
+          console.warn(`[GW] Token ${isTokenMissing ? 'missing' : 'mismatch'} - attempting auto-recovery from gateway config`);
           void this.tryAutoRecoverToken(
             isTokenMissing
               ? 'gateway token missing - manual token required'
@@ -312,6 +312,7 @@ export class GatewayConnection {
         }
 
         if (isOriginBlocked) {
+          console.error('[GW] Origin blocked by gateway - check controlUi.allowedOrigins');
           this.emitStatus({ error: event.reason || 'origin not allowed' });
           this.callbacks?.onScopeError?.(event.reason || 'origin not allowed');
           return;
@@ -641,14 +642,6 @@ export class GatewayConnection {
     }
   }
 
-  /** Derive HTTP base URL from the WebSocket URL */
-  getHttpBaseUrl(): string {
-    return this.url
-      .replace(/^ws:/, 'http:')
-      .replace(/^wss:/, 'https:')
-      .replace(/\/+$/, '');
-  }
-
   private clearStoredToken() {
     try {
       localStorage.removeItem('aegis-gateway-token');
@@ -688,6 +681,14 @@ export class GatewayConnection {
     this.pairingRequired = true;
     this.callbacks?.onScopeError?.(pairingReason);
     this.schedulePairingRetry();
+  }
+
+  /** Derive HTTP base URL from the WebSocket URL */
+  getHttpBaseUrl(): string {
+    return this.url
+      .replace(/^ws:/, 'http:')
+      .replace(/^wss:/, 'https:')
+      .replace(/\/+$/, '');
   }
 
   /** Reconnect with a new token (after pairing approval) */
@@ -740,20 +741,26 @@ export class GatewayConnection {
     return res.json();
   }
 
-  // ── Private: Enable reasoning visibility ──
+  // ── Private: Enable reasoning & thinking visibility ──
   private async enableReasoningStream(sessionKey = 'agent:main:main') {
     try {
+      // Enable reasoning stream (existing behavior)
       await this.request('sessions.patch', { key: sessionKey, reasoningLevel: 'stream' });
       console.log('[GW] 🧠 Reasoning visibility enabled');
     } catch (err) {
       console.warn('[GW] Could not enable reasoning:', err);
     }
 
+    // Also try to enable thinking stream events for chat.send responses.
+    // OpenClaw 2026.4.1+ may support thinkingVisibility to emit stream:"thinking"
+    // events for direct RPC messages (not just external channel messages).
+    // This is a best-effort call — silently ignored if unsupported.
     try {
       await this.request('sessions.patch', { key: sessionKey, thinkingVisibility: 'stream' });
-      console.log('[GW] Thinking visibility enabled');
+      console.log('[GW] 🧠 Thinking stream visibility enabled');
     } catch {
-      // Older gateways may not support this patch.
+      // Expected to fail on older Gateway versions — no warning needed.
+      // The polling fallback in ChatHandler handles this case.
     }
   }
 }

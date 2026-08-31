@@ -1177,6 +1177,17 @@
     "clickToCopy": "اضغط للنسخ",
     "copied": "تم النسخ"
   },
+  "tasks": {
+    "activeCount": "{{count}} مهام نشطة",
+    "recentDone": "المهام الأخيرة",
+    "failed": "فشلت",
+    "queued": "في الانتظار",
+    "running": "قيد التنفيذ",
+    "succeeded": "اكتملت",
+    "timedOut": "انتهى الوقت",
+    "cancelled": "ألغيت",
+    "lost": "مفقودة"
+  },
   "execApproval": {
     "title": "⚡ يتطلب موافقة على التنفيذ",
     "in": "في",

@@ -170,8 +170,10 @@ export class ChatHandler {
   private pendingStreamMedia: MediaInfo | undefined = undefined;
 
   // ── Thinking poll fallback ──
-  // Some gateways persist thinking blocks into history without emitting
-  // stream:"thinking" events for direct chat.send responses.
+  // When the Gateway doesn't emit stream:"thinking" events for chat.send
+  // responses (e.g., direct Desktop messages), we poll the session transcript
+  // periodically during streaming to detect thinking content blocks.
+  // This gives a delayed but functional thinking bubble display.
   private static readonly THINKING_POLL_MS = 1500;
   private thinkingPollTimer: ReturnType<typeof setInterval> | null = null;
   private thinkingPollActive = false;
@@ -354,6 +356,7 @@ export class ChatHandler {
 
     if (!text || !runId) return;
 
+    // Real thinking stream received — stop polling fallback (not needed)
     this.stopThinkingPoll();
 
     const store = useChatStore.getState();
@@ -480,10 +483,21 @@ export class ChatHandler {
 
   /**
    * Post-finalization: fetch reasoning/thinking from the session transcript.
-   * Gateways may store reasoning as structured thinking blocks, a dedicated
-   * thinkingContent field, a "Reasoning:" prefixed message, or <think> tags.
+   *
+   * The Gateway may store thinking content in multiple formats:
+   *   1. A separate "Reasoning:" prefixed assistant message
+   *   2. Content blocks with type === 'thinking' inside the assistant message
+   *   3. A dedicated thinkingContent field on the assistant message
+   *   4. <think>...</think> tags embedded in the response text
+   *
+   * We check ALL sources (matching parseHistoryMessage logic) so that
+   * reasoning displays immediately instead of only after app restart.
+   *
+   * Retry logic: if first attempt finds nothing (transcript not committed yet),
+   * we retry once after a longer delay.
    */
   private async fetchReasoningFromHistory(messageId: string, attempt = 1): Promise<void> {
+    // First attempt: 1s delay. Retry: 3s delay (gives Gateway time to commit).
     const delay = attempt === 1 ? 1000 : 3000;
     await new Promise(r => setTimeout(r, delay));
 
@@ -522,7 +536,7 @@ export class ChatHandler {
 
       // Update the message with thinkingContent directly in the store
       useChatStore.getState().updateMessageThinking(messageId, thinking);
-      console.log('[GW] 🧠 Reasoning fetched from transcript:', thinking.length, 'chars');
+      console.log('[GW] 🧠 Reasoning fetched from transcript (attempt', attempt + '):', thinking.length, 'chars');
     } catch (err) {
       if (attempt === 1) return this.fetchReasoningFromHistory(messageId, 2);
       console.warn('[GW] Could not fetch reasoning from transcript:', err);
@@ -750,21 +764,28 @@ export class ChatHandler {
     // ── Exec approval requests ──
     if (event === 'exec.approval.requested') {
       const req = p?.request || p;
-      if (req?.id && req?.command) {
+      // Gateway sends { id, request: { command, cwd, ... }, expiresAtMs }
+      // The approval `id` lives at p.id (top-level), NOT inside p.request.
+      const approvalId = p?.id || req?.id;
+      const command = req?.command || p?.command;
+      if (approvalId && command) {
+        console.log('[GW] 🔒 Exec approval requested:', approvalId, command);
         useChatStore.getState().addExecApproval({
-          id: req.id || p.id,
-          command: req.command,
-          cwd: req.cwd || null,
+          id: approvalId,
+          command,
+          cwd: req.cwd || p?.cwd || null,
           expiresAt: p.expiresAtMs || (Date.now() + 120000),
         });
         useNotificationStore.getState().addNotification({
           category: 'exec-approval',
           severity: 'warning',
           title: 'Exec Approval Required',
-          body: req.command,
+          body: command,
           route: '/chat',
-          showToast: false, // Global bar already visible
+          showToast: true,
         });
+      } else {
+        console.warn('[GW] ⚠️ exec.approval.requested — missing id or command:', JSON.stringify(p).substring(0, 300));
       }
     }
     if (event === 'exec.approval.resolved') {
@@ -1022,6 +1043,13 @@ export class ChatHandler {
           this.forceFlushStream();
           this.currentStreamContent = '';
           this.currentRunId = mId;
+
+          // ── Thinking poll fallback ──
+          // Start polling for thinking content in case the Gateway doesn't
+          // emit stream:"thinking" events for this chat.send response.
+          // If real thinking events arrive, the poll stops automatically.
+          const sk = p.sessionKey || 'agent:main:main';
+          this.startThinkingPoll(mId, sk);
         }
 
         if (messageText.length > 0) {
@@ -1033,10 +1061,10 @@ export class ChatHandler {
         break;
       }
 
-      case 'final': {
-        // Flush any buffered stream content before finalizing
-        this.forceFlushStream();
-        this.stopThinkingPoll();
+        case 'final': {
+          // Flush any buffered stream content before finalizing
+          this.forceFlushStream();
+          this.stopThinkingPoll();
         // Message complete — use the most complete version available.
         // When tools are called mid-response, the final event may only contain
         // post-tool text. In that case, keep the accumulated streaming content
@@ -1080,9 +1108,10 @@ export class ChatHandler {
         if (!consumed) {
           this.conn.callbacks?.onStreamEnd(mId, finalText, media);
 
-          // Post-finalization: fetch reasoning from transcript if not captured via streaming.
-          // The Gateway stores "Reasoning:" prefixed messages in the transcript
-          // but does NOT emit them via WebSocket events.
+          // Post-finalization: fetch reasoning/thinking from transcript if not
+          // captured via streaming or polling. Checks all sources:
+          // thinkingContent field, content blocks, "Reasoning:" prefix, <think> tags.
+          // Retries once with longer delay if first attempt finds nothing.
           if (!hasThinking) {
             this.fetchReasoningFromHistory(mId);
           }
@@ -1090,9 +1119,9 @@ export class ChatHandler {
         break;
       }
 
-      case 'error': {
-        this.forceFlushStream();
-        this.stopThinkingPoll();
+        case 'error': {
+          this.forceFlushStream();
+          this.stopThinkingPoll();
         const errorText = p.errorMessage || i18n.t('errors.occurred');
         this.currentStreamContent = '';
         this.currentRunId = null;
@@ -1107,9 +1136,9 @@ export class ChatHandler {
         break;
       }
 
-      case 'aborted': {
-        this.forceFlushStream();
-        this.stopThinkingPoll();
+        case 'aborted': {
+          this.forceFlushStream();
+          this.stopThinkingPoll();
         const finalContent = messageText || this.currentStreamContent;
         this.currentStreamContent = '';
         this.currentRunId = null;
